@@ -1,0 +1,5 @@
+version: 1
+interface:
+  display_name: TiDB EKS S3 Testbed
+  short_description: Build or repair a TiDB/TiCI AWS testbed with EKS, EBS CSI, S3 Object Lock, IRSA, and TLS wiring.
+  default_prompt: Build or repair a TiDB or TiCI test environment on AWS EKS with EBS CSI storage, an Object Lock S3 bucket, IRSA, TiDB TLS wiring, and rollout verification.

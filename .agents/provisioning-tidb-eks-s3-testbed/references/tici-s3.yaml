@@ -1,0 +1,161 @@
+apiVersion: pingcap.com/v1alpha1
+kind: TidbCluster
+metadata:
+  name: tici-demo-s3
+  namespace: tidb-cluster
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::482894109814:role/tidb-cluster-tidb-s3-sa-s3-access
+spec:
+  discovery: {}
+  enableDynamicConfiguration: true
+  enablePVReclaim: false
+  helper:
+    image: alpine:3.16.0
+  imagePullPolicy: IfNotPresent
+  pvReclaimPolicy: Delete
+  pd:
+    baseImage: us-docker.pkg.dev/pingcap-testing-account/hub/tikv/pd/image
+    config: |
+      [replication]
+        enable-placement-rules = true
+    initWaitTime: 0
+    maxFailoverCount: 3
+    replicas: 1
+    requests:
+      cpu: 500m
+      memory: 1Gi
+      storage: 20Gi
+    spareVolReplaceReplicas: 1
+    startTimeout: 30
+    storageClassName: ebs-gp3
+    version: master-33d3863
+  ticdc:
+    baseImage: gcr.io/pingcap-public/dbaas/ticdc
+    env:
+    - name: AWS_REGION
+      value: us-west-2
+    - name: AWS_DEFAULT_REGION
+      value: us-west-2
+    requests:
+      cpu: 500m
+      memory: 1Gi
+      storage: 20Gi
+    replicas: 1
+    version: v8.5.6-release.3
+    serviceAccount: tidb-s3-sa
+  tici:
+    changefeed:
+      changefeedID: tici-replication-task
+      enable: true
+      sinkURI: s3://tidb-fts-object-lock-482894109814-us-west-2-20260415/tici_default_prefix/cdc?force-path-style=false&protocol=canal-json&enable-tidb-extension=true&output-row-key=true&use-table-id-as-path=true
+    meta:
+      baseImage: gcr.io/pingcap-public/dbaas/tici
+      env:
+      - name: AWS_REGION
+        value: us-west-2
+      - name: AWS_DEFAULT_REGION
+        value: us-west-2
+      replicas: 1
+      version: v0.2.0
+      serviceAccount: tidb-s3-sa
+      requests:
+        cpu: 250m
+        memory: 512Mi
+    reader:
+      port: 8520
+    s3:
+      bucket: tidb-fts-object-lock-482894109814-us-west-2-20260415
+      endpoint: https://s3.us-west-2.amazonaws.com
+      prefix: tici_default_prefix
+      region: us-west-2
+      usePathStyle: false
+    worker:
+      baseImage: gcr.io/pingcap-public/dbaas/tici
+      env:
+      - name: AWS_REGION
+        value: us-west-2
+      - name: AWS_DEFAULT_REGION
+        value: us-west-2
+      config: |
+        [logger]
+        level = "debug"
+      replicas: 1
+      version: v0.2.0
+      serviceAccount: tidb-s3-sa
+      requests:
+        cpu: 500m
+        memory: 1Gi
+  tidb:
+    baseImage: gcr.io/pingcap-public/dbaas/tidb
+    config: |
+      [log]
+        [log.file]
+          max-backups = 3
+    maxFailoverCount: 3
+    replicas: 1
+    scalePolicy:
+      scaleInParallelism: 1
+      scaleOutParallelism: 1
+    service:
+      type: ClusterIP
+    version: v8.5.6-20260331-bfa749d
+    requests:
+      cpu: 250m
+      memory: 512Mi
+      storage: 20Gi
+  tiflash:
+    baseImage: gcr.io/pingcap-public/dbaas/tiflash
+    config:
+      config: |
+        [tici]
+          [tici.logger]
+            filename = "/data0/logs/tici_searchlib.log"
+            level = "info"
+    env:
+    - name: AWS_REGION
+      value: us-west-2
+    - name: AWS_DEFAULT_REGION
+      value: us-west-2
+    maxFailoverCount: 3
+    replicas: 1
+    scalePolicy:
+      scaleInParallelism: 1
+      scaleOutParallelism: 1
+    storageClaims:
+    - resources:
+        requests:
+          storage: 20Gi
+      storageClassName: ebs-gp3
+    version: v8.5.6-20260331-679d483
+    requests:
+      cpu: 250m
+      memory: 512Mi
+      storage: 20Gi
+    serviceAccount: tidb-s3-sa
+  tikv:
+    baseImage: gcr.io/pingcap-public/dbaas/tikv
+    config: |
+      [raftdb]
+        max-open-files = 256
+
+      [rocksdb]
+        max-open-files = 256
+
+      [storage]
+        reserve-space = "0MB"
+    evictLeaderTimeout: 1m
+    maxFailoverCount: 3
+    replicas: 1
+    requests:
+      cpu: 500m
+      memory: 1Gi
+      storage: 20Gi
+    scalePolicy:
+      scaleInParallelism: 1
+      scaleOutParallelism: 1
+    spareVolReplaceReplicas: 1
+    storageClassName: ebs-gp3
+    version: v8.5.6-20260228-28890b9
+  timezone: UTC
+  tlsCluster: {}
+  version: v8.5.5

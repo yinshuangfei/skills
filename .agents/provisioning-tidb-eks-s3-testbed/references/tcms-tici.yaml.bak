@@ -1,0 +1,416 @@
+name: testbed-create@one_shot
+testbed:
+  resourcePool: gke-amd64-default
+  creationWaitTimeout: 1h
+  teardownWaitTimeout: 1h
+  rmsUrl: http://rms-gcp.pingcap.net:30007
+  generateName: fts-
+  items:
+    - name: tc
+      type: TIDB_CLUSTER
+      spec:
+        helper:
+          image: busybox:1.33.0
+        monitor:
+          grafana:
+            baseImage: grafana/grafana
+            version: 8.5.27
+          initializer:
+            baseImage: pingcap/tidb-monitor-initializer
+            version: nightly
+          nodeSelector:
+            nodegroup: default-n2-standard-4
+          prometheus:
+            baseImage: prom/prometheus
+            limits:
+              cpu: 3000m
+              memory: 12Gi
+            requests:
+              cpu: 3000m
+              memory: 12Gi
+            version: v3.2.0
+          reloader:
+            baseImage: pingcap/tidb-monitor-reloader
+            version: v1.0.1
+          storageClassName: premium-rwo
+          tolerations:
+            - effect: NoSchedule
+              key: nodegroup
+              operator: Equal
+              value: default-n2-standard-4
+        ngMonitoring:
+          baseImage: pingcap/ng-monitoring
+          create: true
+          version: nightly
+        pd:
+          additionalContainers:
+            - command:
+                - /fluent-bit/bin/fluent-bit
+                - -i tail
+                - -p path=/var/lib/pd/log/pd.log
+                - -p db=/var/lib/pd/log/fluentbit-logs.db
+                - -p read_from_head=true
+                - -o stdout
+                - -p format=json_lines
+              image: us-west1-docker.pkg.dev/qa-infra-dev/qa/fluent-bit:2.2.1
+              name: fluentbit
+              volumeMounts:
+                - mountPath: /var/lib/pd/log
+                  name: pd-log
+          baseImage: us-docker.pkg.dev/pingcap-testing-account/hub/tikv/pd/image
+          config: |
+            [log]
+            # Log level: debug, info, warn, error, fatal.
+            level = "info"
+          limits:
+            cpu: 3800m
+            memory: 12800Mi
+          nodeSelector:
+            nodegroup: default-n2-standard-4
+          replicas: 3
+          requests:
+            cpu: 3000m
+            memory: 12Gi
+          storageClassName: premium-rwo
+          tolerations:
+            - effect: NoSchedule
+              key: nodegroup
+              operator: Equal
+              value: default-n2-standard-4
+          version: master
+        ticdc:
+          baseImage: gcr.io/pingcap-public/dbaas/ticdc
+          config: |
+            newarch = true        
+          limits:
+            cpu: 15700m
+            memory: 58000Mi
+          nodeSelector:
+            nodegroup: default-n2-standard-16
+          replicas: 3
+          requests:
+            cpu: 15000m
+            memory: 56Gi
+            storage: 1024Gi
+          storageClassName: premium-rwo
+          tolerations:
+            - effect: NoSchedule
+              key: nodegroup
+              operator: Equal
+              value: default-n2-standard-16
+          version: master
+        tici:
+          changefeed:
+            changefeedID: tici-replication-task
+            enable: true
+            sinkURI: gcs://fts-test/operator-a2-fts-20260420-150258-massive-table/cdc?protocol=canal-json&enable-tidb-extension=true&output-row-key=true&use-table-id-as-path=true
+          meta:
+            baseImage: us-docker.pkg.dev/pingcap-testing-account/hub/pingcap/tici/image
+            version: master
+            config: |
+              [logger]
+              # Log level: debug, info, warn, error, fatal.
+              level = "info"
+              size = "1024MB"
+              count = 300
+              filename = "/data/meta.log"   
+            limits:
+              cpu: 15700m
+              memory: 58000Mi
+            nodeSelector:
+              nodegroup: default-n2-standard-16
+            replicas: 1
+            requests:
+              cpu: 15000m
+              memory: 56Gi
+            storageVolumes:
+              - mountPath: /data
+                name: data
+                storageClassName: premium-rwo
+                storageSize: 500Gi
+            tolerations:
+              - effect: NoSchedule
+                key: nodegroup
+                operator: Equal
+                value: default-n2-standard-16
+          s3:
+            bucket: fts-test
+            endpoint: https://storage.googleapis.com
+            prefix: operator-a2-fts-20260420-150258-massive-table
+            usePathStyle: false
+          worker:
+            additionalContainers:
+              - command:
+                  - /fluent-bit/bin/fluent-bit
+                  - -i tail
+                  - -p path=/var/lib/tici-worker/log/worker.log
+                  - -p db=/var/lib/tici-worker/log/fluentbit-logs.db
+                  - -p read_from_head=true
+                  - -o stdout
+                  - -p format=json_lines
+                image: us-west1-docker.pkg.dev/qa-infra-dev/qa/fluent-bit:2.2.1
+                name: fluentbit
+                volumeMounts:
+                  - mountPath: /var/lib/tici-worker/log
+                    name: tici-worker-data
+            baseImage: us-docker.pkg.dev/pingcap-testing-account/hub/pingcap/tici/image
+            version: master
+            config: |
+              [frag-writer]
+              index-flush-interval = "10s"
+              [logger]
+              # Log level: debug, info, warn, error, fatal.
+              level = "info"
+              size = "1024MB"
+              count = 300
+              filename = "/var/lib/tici-worker/log/worker.log"
+              [storage]
+              data-dir = "/data/tici-worker-data"
+              [compaction]
+              max-concurrency = 80
+            limits:
+              cpu: 15700m
+              memory: 58000Mi
+            nodeSelector:
+              nodegroup: default-n2-standard-16
+            replicas: 6
+            requests:
+              cpu: 15000m
+              memory: 56Gi
+            storageVolumes:
+              - mountPath: /data
+                name: data
+                storageClassName: premium-rwo
+                storageSize: 500Gi
+            tolerations:
+              - effect: NoSchedule
+                key: nodegroup
+                operator: Equal
+                value: default-n2-standard-16
+        tidb:
+          additionalContainers:
+            - command:
+                - /fluent-bit/bin/fluent-bit
+                - -i tail
+                - -p path=/var/lib/tidb/log/tidb.log
+                - -p db=/var/lib/tidb/log/fluentbit-logs.db
+                - -p read_from_head=true
+                - -o stdout
+                - -p format=json_lines
+              image: us-west1-docker.pkg.dev/qa-infra-dev/qa/fluent-bit:2.2.1
+              name: fluentbit
+              volumeMounts:
+                - mountPath: /var/lib/tidb/log
+                  name: tidb-log
+          annotations:
+            test-infra.pingcap.net/enable_ptrace: "true"
+          baseImage: us-docker.pkg.dev/pingcap-testing-account/hub/pingcap/tidb/images/tidb-server
+          config: |
+            index-limit = 512
+            # set default after tici issue is fixed
+            # [performance]
+            # txn-entry-size-limit = 125829120
+            [log]
+            # Log level: debug, info, warn, error, fatal.
+            level = "info"
+            [log.file]
+            max-backups = 300
+          limits:
+            cpu: 15700m
+            memory: 58000Mi
+          nodeSelector:
+            nodegroup: default-n2-standard-16
+          replicas: 2
+          requests:
+            cpu: 15000m
+            memory: 56Gi
+          tolerations:
+            - effect: NoSchedule
+              key: nodegroup
+              operator: Equal
+              value: default-n2-standard-16
+          version: release-fts-202602
+        tiflash:
+          initContainers:
+            - name: sysctl
+              image: busybox:1.33.0
+              command:
+                - sh
+                - -exc
+                - sysctl -w vm.max_map_count=655300
+              securityContext:
+                privileged: true
+                runAsUser: 0
+          additionalContainers:
+            - command:
+                - /fluent-bit/bin/fluent-bit
+                - -i tail
+                - -p path=/data0/logs/tiflash_tikv.log
+                - -p db=/data0/logs/fluentbit-logs.db
+                - -p read_from_head=true
+                - -o stdout
+                - -p format=json_lines
+              image: us-west1-docker.pkg.dev/qa-infra-dev/qa/fluent-bit:2.2.1
+              name: fluentbit
+              volumeMounts:
+                - mountPath: /data0
+                  name: data0
+          baseImage: us-docker.pkg.dev/pingcap-testing-account/hub/pingcap/tiflash/image
+          config:
+            config: |
+              [logger]
+              level = "info"
+              [tici]
+              [tici.logger]
+              filename = "/data0/logs/tici_searchlib.log"
+              level = "info"
+              size = "1024MB"
+              count = 1000
+              [tici.storage]
+              data-dir = "/data0/tici-reader-data"
+              [profiles]
+                [profiles.default]
+                  max_memory_usage_for_all_queries = 0.9
+            proxy: |
+              log-file = "/data0/logs/tiflash_tikv.log"
+          limits:
+            cpu: 31700m
+            memory: 58000Mi
+          nodeSelector:
+            nodegroup: default-n2-custom-32-65536
+          replicas: 3
+          requests:
+            cpu: 30000m
+            memory: 54Gi
+          storageClaims:
+            - resources:
+                requests:
+                  storage: 2048Gi
+              storageClassName: premium-rwo
+          tolerations:
+            - effect: NoSchedule
+              key: nodegroup
+              operator: Equal
+              value: default-n2-custom-32-65536
+          version: feature-fts
+        tikv:
+          additionalContainers:
+            - command:
+                - /fluent-bit/bin/fluent-bit
+                - -i tail
+                - -p path=/var/lib/tikv/log/tikv.log
+                - -p db=/var/lib/tikv/log/fluentbit-logs.db
+                - -p read_from_head=true
+                - -o stdout
+                - -p format=json_lines
+              image: us-west1-docker.pkg.dev/qa-infra-dev/qa/fluent-bit:2.2.1
+              name: fluentbit
+              volumeMounts:
+                - mountPath: /var/lib/tikv/log
+                  name: tikv-log
+          baseImage: us-docker.pkg.dev/pingcap-testing-account/hub/tikv/tikv/image
+          config: |
+            [raftstore]
+            raft-entry-max-size = "128MiB"        
+            [log]
+            # Log level: debug, info, warn, error, fatal.
+            level = "info"
+            [log.file]
+            max-backups = 300  
+          limits:
+            cpu: 15700m
+            memory: 58000Mi
+          nodeSelector:
+            nodegroup: default-n2-standard-16
+          replicas: 6
+          requests:
+            cpu: 15000m
+            memory: 56Gi
+            storage: 2048Gi
+          storageClassName: premium-rwo
+          tolerations:
+            - effect: NoSchedule
+              key: nodegroup
+              operator: Equal
+              value: default-n2-standard-16
+          version: feature-fts
+        version: nightly
+    - name: benchtoolset
+      type: WORKLOAD_NODE
+      ready: true
+      spec:
+        container:
+          command:
+            - sh
+            - -x
+            - -c
+            - |
+              tail -f /dev/null
+          image: us-west1-docker.pkg.dev/qa-infra-dev/qa/perf_testing/bench-toolset:latest
+          name: benchtoolset
+          nodeSelector:
+            nodegroup: default-n2-standard-16
+          resources:
+            limits:
+              cpu: 15700m
+              memory: 58000Mi
+            requests:
+              cpu: 15000m
+              memory: 56Gi
+          storageVolumes:
+            - mountPath: /data
+              name: data
+              storageClassName: standard-rwo
+              storageSize: 500Gi
+          tolerations:
+            - effect: NoSchedule
+              key: nodegroup
+              operator: Equal
+              value: default-n2-standard-16
+  reclaimPolicy:
+    lease: 24h
+    locked: false
+    gcStrategy:
+      onCompletion:
+        artifact:
+          monitor: true
+          log: true
+        reserveEnv:
+          durationOnWorkingHour: 0h
+          scaleIn: false
+          scaleDown: false
+  hooks: {}
+  physicalResourceRequest:
+    fastDisk: {}
+    cpu: {}
+    memory: {}
+steps:
+  - name: hey
+    seq: 0
+    timeout: 0
+    caseID: 1770018
+    caseName: testbed_ready
+    failureRetryCnt: 0
+is_steps: true
+failFast: true
+id: 11489052
+variants:
+  - id: 11489052
+    name: testbed-create@one_shot
+    variant: BASE
+type: ONE_SHOT
+createdBy:
+  id: 2070018
+  email: shuangfei.yin@pingcap.com
+owner:
+  id: 0
+  email: tcms@pingcap.cn
+meta_file: ""
+createdAt: 2026-04-19T23:15:12Z
+updatedAt: 2026-04-19T23:15:12.170414Z
+waitTimeout: 604800
+tags:
+  - request-testbed
+caseTags: null
+apiVersion: api/v1
+kind: Plan
